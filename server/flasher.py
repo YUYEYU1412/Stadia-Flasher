@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from paths import firmware_dir, stadiatool_dir
-from probe import probe_state
+from paths import firmware_dir, stadiatool_dir, vendor_dir
+from probe import probe_state, winusb_accessible
 from runner import run_script
 
 
@@ -77,10 +77,15 @@ FIRMWARES: dict[int, Firmware] = {
 
 Emit = Callable[[str, object], None]
 SDP_STATES = {"sdp_fused", "sdp_unfused", "sdp_unknown"}
+_FUSE_BURNED: bool = False
 
 
 class FlashError(RuntimeError):
     pass
+
+
+class FuseRequired(FlashError):
+    """Raised when unsigned firmware cannot boot until FIELD_RETURN is blown."""
 
 
 def _run(script: str, args: list[str], emit: Emit, label: str) -> str:
@@ -109,24 +114,83 @@ def _wait_for(states: set[str], timeout: float, emit: Emit, note: str) -> dict:
     raise FlashError(f"{note} 超时（{timeout:.0f} 秒）")
 
 
-def ensure_flashloader(emit: Emit) -> dict:
-    """Make sure the flashloader (15A2:0073) is running, loading it if needed.
+def run_hab_bypass(emit: Emit, permanent: bool = False) -> None:
+    """Run nxp-sdp-overrun/main.py in-process.
 
-    Both flashing and backing up need it; only flashing used to load it, so backup
-    failed with "找不到 15A2:0073" while the controller sat in SDP.
+    Without --permanent this only reopens HAB for the current boot and is safe.
+    With --permanent it blows the FIELD_RETURN eFuse; only call it after the UI
+    has obtained explicit, typed confirmation from the user.
     """
+    global _FUSE_BURNED
+    script = vendor_dir() / "nxp-sdp-overrun" / "main.py"
+    if not script.exists():
+        raise FlashError(f"找不到 HAB 绕过脚本：{script}")
+
+    if permanent:
+        emit("log", "永久烧熔丝 FIELD_RETURN：这是不可逆操作")
+        emit("log", "确认指令 REOPEN 已由界面二次校验后提交")
+    else:
+        emit("log", "临时 HAB 绕过（不烧熔丝，仅本次启动有效）")
+
+    args = ["--permanent"] if permanent else []
+    stdin_text = "REOPEN\n" if permanent else None
+    code, out = run_script(script, args, stdin_text=stdin_text)
+    for line in out.strip().splitlines():
+        if line.strip():
+            emit("log", line.rstrip())
+    if code != 0:
+        raise FlashError(f"{'烧熔丝' if permanent else '临时 HAB 绕过'}失败（退出码 {code}）")
+
+    if permanent:
+        _FUSE_BURNED = True
+        emit("log", "熔丝已烧。设备会复位，产品名应变为 FR Blank RT Family")
+
+
+def burn_fuse(emit: Emit) -> dict:
+    """Irreversibly blow FIELD_RETURN. Caller must have confirmed in the UI."""
     st = probe_state()
     emit("state", st)
+    if st["state"] != "sdp_unfused":
+        if st["state"] == "sdp_fused":
+            raise FlashError("熔丝已经烧过了，不需要重复操作")
+        raise FlashError("当前设备不是「未烧熔丝的 SDP」，请先按三步重新进入 SDP")
+    if winusb_accessible() is not True:
+        raise FlashError("SDP 设备打不开，请先点「一键装驱动」装好 WinUSB")
+
+    run_hab_bypass(emit, permanent=True)
+    final = _wait_for({"sdp_fused"}, 30, emit, "等待熔丝状态确认")
+    emit("log", f"确认成功：{final['label']}")
+    return final
+
+
+def ensure_flashloader(emit: Emit) -> tuple[dict, bool]:
+    """Make sure the flashloader (15A2:0073) is running, loading it if needed.
+
+    Returns (device_state, fuse_burned). On an unfused SP Blank device we first
+    run the temporary HAB bypass so the unsigned flashloader can execute.
+    """
+    global _FUSE_BURNED
+    st = probe_state()
+    emit("state", st)
+    if st["state"] == "sdp_fused":
+        _FUSE_BURNED = True
+    elif st["state"] == "sdp_unfused":
+        _FUSE_BURNED = False
+
     if st["state"] == "flashloader":
         emit("log", "flashloader 已在运行")
-        return st
+        return st, _FUSE_BURNED
     if st["state"] not in SDP_STATES:
         raise FlashError("手柄不在 SDP。先按三步进入 SDP，再点这里。")
+
+    if st["state"] == "sdp_unfused":
+        run_hab_bypass(emit, permanent=False)
 
     emit("log", "载入 flashloader（只进内存，不写 flash）")
     _run("stadiatool.py", ["flashloader"], emit, "载入 flashloader")
     emit("log", "（SDP load result 不是 0 属于已知假失败，以设备 ID 为准）")
-    return _wait_for({"flashloader"}, 25, emit, "等待 flashloader")
+    final = _wait_for({"flashloader"}, 25, emit, "等待 flashloader")
+    return final, _FUSE_BURNED
 
 
 def verify_firmware(fw: Firmware, emit: Emit) -> None:
@@ -172,7 +236,12 @@ def flash(firmware_id: int, emit: Emit) -> dict:
     verify_firmware(fw, emit)
 
     emit("progress", 15)
-    ensure_flashloader(emit)
+    final, fused = ensure_flashloader(emit)
+    if not fused and fw.id != 5:
+        raise FuseRequired(
+            "熔丝未烧：补丁固件没有有效 HAB 签名，刷完无法启动。"
+            "请先点「烧熔丝」并完成不可逆确认，再重新刷写。"
+        )
     emit("progress", 35)
 
     emit("progress", 45)
@@ -241,7 +310,12 @@ def flash_file(path: str, emit: Emit) -> dict:
     emit("image", info)
 
     emit("progress", 20)
-    ensure_flashloader(emit)
+    _, fused = ensure_flashloader(emit)
+    if not fused:
+        raise FuseRequired(
+            "熔丝未烧：自定义镜像很可能没有有效 HAB 签名，刷完无法启动。"
+            "请先点「烧熔丝」并完成不可逆确认，再重新刷写。"
+        )
 
     emit("progress", 35)
     # Never leave the controller without a valid image: check the partition we
