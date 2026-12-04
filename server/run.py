@@ -11,7 +11,42 @@ import sys
 import threading
 import time
 
-import uvicorn
+
+class _NullStream:
+    """Stand-in for std streams in PyInstaller windowed builds.
+
+    With ``console=False`` PyInstaller sets sys.stdout/stderr/stdin to None.
+    uvicorn's default formatter calls ``sys.stderr.isatty()`` and crashes with
+    ``AttributeError: 'NoneType' object has no attribute 'isatty'``.
+    """
+
+    encoding = "utf-8"
+
+    def write(self, s: str) -> int:
+        return len(s)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return False
+
+    def fileno(self) -> int:
+        return -1
+
+    def read(self, *_args: object) -> str:
+        return ""
+
+    def readline(self, *_args: object) -> str:
+        return ""
+
+
+if getattr(sys, "frozen", False):
+    for _stream in ("stdin", "stdout", "stderr"):
+        if getattr(sys, _stream) is None:
+            setattr(sys, _stream, _NullStream())
+
+import uvicorn  # noqa: E402  (stream shim must be installed first)
 
 from api import app
 
@@ -58,7 +93,9 @@ def main() -> int:
     args = ap.parse_args()
 
     port = args.port or free_port()
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="warning", log_config=None
+    )
     server = uvicorn.Server(config)
 
     thread = threading.Thread(target=server.run, daemon=True)
