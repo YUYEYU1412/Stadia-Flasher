@@ -23,6 +23,7 @@ export type Phase =
   | 'error'
   | 'backup'
   | 'confirm_image'
+  | 'fuse'
 
 export type BackupProgress = { done: number; total: number; rate_kb: number; eta_s: number }
 
@@ -66,6 +67,7 @@ export function useFlasher() {
   const [lastBackup, setLastBackup] = useState<{ path: string; sha256: string } | null>(null)
   const [pendingImage, setPendingImage] = useState<ImageInfo | null>(null)
   const [doneInfo, setDoneInfo] = useState<FlashResult | null>(null)
+  const [fuseRequired, setFuseRequired] = useState<string | null>(null)
   const [driverState, setDriverState] = useState<'unknown' | 'ok' | 'missing' | 'launched'>(
     'unknown',
   )
@@ -159,6 +161,19 @@ export function useFlasher() {
             setBackupProgress(null)
             pushLog('备份已取消，未完成的文件已删除')
             break
+          case 'fuse_required':
+            setFlashing(false)
+            setBackingUp(false)
+            setBackupProgress(null)
+            setFuseRequired(String(msg.data))
+            pushLog(`[需要烧熔丝] ${msg.data}`)
+            break
+          case 'fuse_done': {
+            setFuseRequired(null)
+            setProbe(msg.data as Probe)
+            pushLog('熔丝已烧，手柄复位后产品名应为 FR Blank RT Family')
+            break
+          }
           case 'image':
             setPendingImage(msg.data as ImageInfo)
             break
@@ -202,6 +217,7 @@ export function useFlasher() {
       setError(null)
       setProgress(0)
       setDoneInfo(null)
+      setFuseRequired(null)
       send({ cmd: 'flash', firmware })
     },
     [send],
@@ -262,6 +278,7 @@ export function useFlasher() {
       setError(null)
       setProgress(0)
       setDoneInfo(null)
+      setFuseRequired(null)
       send({ cmd: 'flash_file', path })
     },
     [send],
@@ -269,6 +286,12 @@ export function useFlasher() {
 
   const cancelTask = useCallback(() => {
     send({ cmd: 'cancel' })
+  }, [send])
+
+  const burnFuse = useCallback(() => {
+    setError(null)
+    setFuseRequired(null)
+    send({ cmd: 'burn_fuse' })
   }, [send])
 
   const dismissImage = useCallback(() => setPendingImage(null), [])
@@ -285,11 +308,13 @@ export function useFlasher() {
     setLastBackup(null)
     setPendingImage(null)
     setDoneInfo(null)
+    setFuseRequired(null)
   }, [])
 
   let phase: Phase = 'idle'
   if (finished) phase = 'done'
   else if (error) phase = 'error'
+  else if (fuseRequired) phase = 'fuse'
   else if (flashing) phase = 'flashing'
   else if (backingUp) phase = 'backup'
   else if (pendingImage) phase = 'confirm_image'
@@ -306,6 +331,7 @@ export function useFlasher() {
     lastBackup,
     pendingImage,
     doneInfo,
+    fuseRequired,
     start,
     flash,
     startBackup,
@@ -314,6 +340,7 @@ export function useFlasher() {
     flashImage,
     dismissImage,
     cancelTask,
+    burnFuse,
     installDriver,
     recheckDriver,
     driverState,
