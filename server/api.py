@@ -173,6 +173,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
         try:
             result = await asyncio.to_thread(flasher.flash, fid, emit)
             await outbox.put({"type": "done", "data": result})
+        except flasher.FuseRequired as exc:
+            await outbox.put({"type": "fuse_required", "data": str(exc)})
         except flasher.FlashError as exc:
             await outbox.put({"type": "error", "data": str(exc)})
         except Exception as exc:  # noqa: BLE001
@@ -187,6 +189,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
         try:
             result = await asyncio.to_thread(flasher.flash_file, path, emit)
             await outbox.put({"type": "done", "data": result})
+        except flasher.FuseRequired as exc:
+            await outbox.put({"type": "fuse_required", "data": str(exc)})
         except flasher.FlashError as exc:
             await outbox.put({"type": "error", "data": str(exc)})
         except Exception as exc:  # noqa: BLE001
@@ -214,6 +218,20 @@ async def ws_endpoint(ws: WebSocket) -> None:
         finally:
             _end_task()
 
+    async def do_burn_fuse() -> None:
+        if not _begin_task():
+            await outbox.put({"type": "error", "data": "已有任务在进行"})
+            return
+        try:
+            result = await asyncio.to_thread(flasher.burn_fuse, emit)
+            await outbox.put({"type": "fuse_done", "data": result})
+        except flasher.FlashError as exc:
+            await outbox.put({"type": "error", "data": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            await outbox.put({"type": "error", "data": friendly_error(exc)})
+        finally:
+            _end_task()
+
     async def reader() -> None:
         while True:
             raw = await ws.receive_text()
@@ -230,6 +248,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 part = str(msg.get("partition", "b"))
                 path = str(msg.get("path") or default_backup_path(part))
                 asyncio.create_task(do_backup(part, path))
+            elif cmd == "burn_fuse":
+                asyncio.create_task(do_burn_fuse())
             elif cmd == "cancel":
                 _TASK_CANCEL.set()
                 await outbox.put({"type": "log", "data": "已请求取消，正在停止…"})
