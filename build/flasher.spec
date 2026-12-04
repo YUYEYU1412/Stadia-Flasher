@@ -18,6 +18,11 @@ a = Analysis(
         (str(TOOLS), "tools"),
     ],
     hiddenimports=[
+        # nxp-sdp-overrun/main.py imports these only inside runpy scripts
+        "keystone",
+        "keystone.arm_const",
+        "keystone.keystone_const",
+        "keystone.keystone",
         # uvicorn resolves these by string at runtime
         "uvicorn.logging",
         "uvicorn.loops",
