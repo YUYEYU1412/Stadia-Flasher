@@ -1,7 +1,7 @@
 # Stadia 刷机助手
 
 <p align="center">
-  <img src="docs/icon.png" width="160" alt="Stadia 刷机助手图标">
+  <img src="docs/cover.png" width="100%" alt="Stadia 刷机助手封面">
 </p>
 
 一个给 **Google Stadia 手柄** 用的 Windows 桌面刷机工具。双击 exe 就能用：识别手柄、引导进入 SDP、选固件、刷写、备份原厂镜像、刷入自定义镜像，全部在图形界面里完成。
