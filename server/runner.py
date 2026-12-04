@@ -23,6 +23,17 @@ from pathlib import Path
 _lock = threading.Lock()
 
 
+@contextlib.contextmanager
+def _redirect_stdin(stream: io.StringIO):
+    """contextlib has redirect_stdout/err but no redirect_stdin."""
+    old = sys.stdin
+    sys.stdin = stream
+    try:
+        yield
+    finally:
+        sys.stdin = old
+
+
 _PACKAGES_TO_RESET = ("usb", "libusb_package")
 _MODULES_TO_RESET = (
     "flashloader",
@@ -69,8 +80,14 @@ def _release_usb() -> None:
         pass
 
 
-def run_script(script: Path, args: list[str]) -> tuple[int, str]:
-    """Execute a script in-process. Returns (exit_code, captured_output)."""
+def run_script(
+    script: Path, args: list[str], stdin_text: str | None = None
+) -> tuple[int, str]:
+    """Execute a script in-process. Returns (exit_code, captured_output).
+
+    ``stdin_text`` is needed for nxp-sdp-overrun's irreversible ``REOPEN``
+    confirmation; the packaged app has no interactive console.
+    """
     script = script.resolve()
     if not script.exists():
         return 1, f"脚本不存在：{script}"
@@ -88,7 +105,11 @@ def run_script(script: Path, args: list[str]) -> tuple[int, str]:
             sys.path.insert(0, str(script.parent))
             sys.argv = [str(script), *args]
             os.chdir(script.parent)
-            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            with (
+                contextlib.redirect_stdout(buf),
+                contextlib.redirect_stderr(buf),
+                _redirect_stdin(io.StringIO(stdin_text or "")),
+            ):
                 runpy.run_path(str(script), run_name="__main__")
         except SystemExit as exc:
             code = int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 1)
