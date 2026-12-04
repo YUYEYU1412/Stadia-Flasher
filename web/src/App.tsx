@@ -398,7 +398,7 @@ export default function App() {
           <img src={appMark} alt="" className="h-6 w-6 object-contain" />
           <div className="flex items-baseline gap-2">
             <span className="text-[12.5px] font-medium text-mist-200">Stadia 刷机助手</span>
-            <span className="font-mono text-[9.5px] text-mist-600">v1.0.2</span>
+            <span className="font-mono text-[9.5px] text-mist-600">v1.0.0</span>
           </div>
         </div>
 
