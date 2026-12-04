@@ -461,7 +461,7 @@ export default function App() {
       </header>
 
       <main className="flex min-h-0 flex-1">
-        <aside className="hidden w-[248px] shrink-0 flex-col justify-between border-r border-white/[.06] p-5 md:flex">
+        <aside className="hidden w-[190px] shrink-0 flex-col justify-between border-r border-white/[.06] p-4 md:flex">
           <div>
             <div className="mb-4 font-mono text-[10px] uppercase tracking-[.18em] text-mist-600">
               流程
