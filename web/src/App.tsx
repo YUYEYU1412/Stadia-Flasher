@@ -339,6 +339,7 @@ export default function App() {
   const f = useFlasher()
   const [selected, setSelected] = useState(1)
   const [maximized, setMaximized] = useState(false)
+  const [fuseTyped, setFuseTyped] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const toggleMaximize = () => {
@@ -842,6 +843,60 @@ export default function App() {
                   </div>
                 )}
 
+                {f.phase === 'fuse' && (
+                  <div className="flex flex-1 flex-col items-center justify-center text-center">
+                    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-xl text-danger">
+                      !
+                    </div>
+                    <BlurHeading
+                      text="需要烧熔丝"
+                      center
+                      className="text-[22px] font-semibold tracking-tight"
+                    />
+                    <BlurCopy
+                      text={f.fuseRequired ?? ''}
+                      center
+                      className="mt-2 max-w-md text-balance text-[13px] leading-relaxed text-mist-400"
+                    />
+                    <div className="mt-4 max-w-md rounded-xl border border-danger/30 bg-danger/[.06] p-4 text-left text-[12px] leading-relaxed text-mist-300">
+                      <p>· 这一步会永久烧掉 FIELD_RETURN eFuse，不可逆。</p>
+                      <p>· 烧完后原厂固件仍可刷回，但 eFuse 不能恢复。</p>
+                      <p>· 请在下方输入 REOPEN 后再确认。</p>
+                    </div>
+                    <input
+                      value={fuseTyped}
+                      onChange={(e) => setFuseTyped(e.target.value)}
+                      placeholder="REOPEN"
+                      spellCheck={false}
+                      className="mt-4 w-48 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-center font-mono text-[13px] tracking-[.2em] text-mist-100 outline-none focus:border-danger/60"
+                    />
+                    <div className="mt-4 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFuseTyped('')
+                          f.reset()
+                        }}
+                        className="rounded-lg border border-white/10 px-4 py-2 text-[12px] text-mist-400 transition-colors hover:bg-white/[.05]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={fuseTyped !== 'REOPEN'}
+                        onClick={() => {
+                          if (fuseTyped !== 'REOPEN') return
+                          setFuseTyped('')
+                          f.burnFuse()
+                        }}
+                        className="rounded-lg border border-danger/40 bg-danger/15 px-4 py-2 text-[12px] text-danger transition-colors hover:bg-danger/25 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        确认烧熔丝
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {f.phase === 'error' && (
                   <div className="flex flex-1 flex-col items-center justify-center text-center">
                     <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-2xl text-danger">
@@ -869,6 +924,7 @@ export default function App() {
           {(f.phase === 'flashing' ||
             f.phase === 'backup' ||
             f.phase === 'done' ||
+            f.phase === 'fuse' ||
             f.phase === 'error') && (
             <div className="h-[168px] shrink-0 border-t border-white/[.06] p-4">
               <LogPanel lines={f.logs} />
